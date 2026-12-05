@@ -9,9 +9,9 @@ from urllib.error import URLError
 from PIL import Image
 import qrcode
 
-from app import create_app
 from app.config import AppConfig
 from detection.llm_explainer import generate_llm_explanation, mask_sensitive_text
+from tests.helpers import make_test_app_and_client
 
 
 def _make_config(**overrides) -> AppConfig:
@@ -39,7 +39,10 @@ def _make_qr_bytes(payload: str, fmt: str = "PNG") -> bytes:
 
 class UrlCheckerTests(unittest.TestCase):
     def setUp(self):
-        self.client = create_app(_make_config()).test_client()
+        self.tmp_dir, _app, self.client = make_test_app_and_client()
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
 
     def test_valid_ordinary_https_url(self):
         resp = self.client.post("/api/check-url", json={"url": "https://example.com/about"})
@@ -94,7 +97,10 @@ class UrlCheckerTests(unittest.TestCase):
 
 class QrScannerTests(unittest.TestCase):
     def setUp(self):
-        self.client = create_app(_make_config()).test_client()
+        self.tmp_dir, _app, self.client = make_test_app_and_client()
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
 
     def test_valid_qr_containing_url(self):
         qr_bytes = _make_qr_bytes("https://bit.ly/hdfc-kyc-check")
@@ -167,7 +173,10 @@ class QrScannerTests(unittest.TestCase):
 
 class PhoneCheckerTests(unittest.TestCase):
     def setUp(self):
-        self.client = create_app(_make_config()).test_client()
+        self.tmp_dir, _app, self.client = make_test_app_and_client()
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
 
     def test_valid_indian_number(self):
         resp = self.client.post("/api/check-phone", json={"phone": "+919876543210", "country": "IN"})

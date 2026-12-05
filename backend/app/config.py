@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import secrets
 from dotenv import load_dotenv
 
 DEFAULT_DB_PATH = str(Path(__file__).resolve().parent.parent / "scamlens_history.db")
@@ -36,6 +37,9 @@ class AppConfig:
     ollama_model: str
     frontend_origin: str
     db_path: str = DEFAULT_DB_PATH
+    session_secret: str = ""
+    session_cookie_secure: bool = False
+    session_lifetime_hours: int = 24
     max_text_length: int = MAX_TEXT_LENGTH
     supported_channels: tuple[str, ...] = SUPPORTED_CHANNELS
 
@@ -64,6 +68,14 @@ def load_config() -> AppConfig:
     raw_provider = os.getenv("LLM_PROVIDER", "rules").strip().lower()
     llm_provider = raw_provider if raw_provider else "rules"
 
+    raw_secret = os.getenv("SESSION_SECRET", "").strip()
+    session_secret = raw_secret if raw_secret else secrets.token_hex(32)
+    cookie_secure = os.getenv("SESSION_COOKIE_SECURE", "false").strip().lower() == "true"
+    try:
+        lifetime_hours = max(1, int(os.getenv("SESSION_LIFETIME_HOURS", "24").strip() or "24"))
+    except ValueError:
+        lifetime_hours = 24
+
     return AppConfig(
         llm_provider=llm_provider,
         groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
@@ -72,4 +84,7 @@ def load_config() -> AppConfig:
         ollama_model=os.getenv("OLLAMA_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b",
         frontend_origin=os.getenv("FRONTEND_ORIGIN", "http://localhost:5174").strip(),
         db_path=os.getenv("SCAMLENS_DB_PATH", DEFAULT_DB_PATH).strip() or DEFAULT_DB_PATH,
+        session_secret=session_secret,
+        session_cookie_secure=cookie_secure,
+        session_lifetime_hours=lifetime_hours,
     )

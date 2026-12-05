@@ -1,9 +1,11 @@
 """ScamLens Flask application factory."""
 
+from datetime import timedelta
 import sqlite3
 from flask import Flask, jsonify
 from flask_cors import CORS
 
+from app.auth import auth_bp
 from app.config import AppConfig, load_config
 from app.database import init_db
 from app.routes import api_bp
@@ -14,14 +16,24 @@ def create_app(config: AppConfig | None = None) -> Flask:
     app = Flask(__name__)
     app_config = config if config is not None else load_config()
     app.config["SCAMLENS_CONFIG"] = app_config
+    app.secret_key = app_config.session_secret or "ephemeral-fallback"
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = app_config.session_cookie_secure
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=app_config.session_lifetime_hours)
 
     try:
         init_db(app_config.db_path)
     except (sqlite3.Error, OSError):
         pass
 
-    CORS(app, resources={r"/api/*": {"origins": app_config.frontend_origin}})
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": app_config.frontend_origin}},
+        supports_credentials=True,
+    )
 
+    app.register_blueprint(auth_bp)
     app.register_blueprint(api_bp)
 
     @app.errorhandler(404)

@@ -7,6 +7,7 @@ from urllib.error import URLError
 
 from app import create_app
 from app.config import AppConfig
+from tests.helpers import make_test_app_and_client
 
 
 def _make_config(**overrides) -> AppConfig:
@@ -57,8 +58,8 @@ class ScamLensPhase2ApiTests(unittest.TestCase):
         self.assertIn("timestamp", data)
 
     def test_2_valid_analysis_request_returns_partial_analysis_contract(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post(
             "/api/analyze",
@@ -95,8 +96,8 @@ class ScamLensPhase2ApiTests(unittest.TestCase):
         self.assertIsInstance(data["notes"], list)
 
     def test_3_empty_text_returns_400(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post("/api/analyze", json={"text": "   ", "channel": "auto"})
         self.assertEqual(resp.status_code, 400)
@@ -104,8 +105,8 @@ class ScamLensPhase2ApiTests(unittest.TestCase):
         self.assertEqual(data["error"], "EMPTY_TEXT")
 
     def test_4_missing_text_returns_400(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post("/api/analyze", json={"channel": "auto"})
         self.assertEqual(resp.status_code, 400)
@@ -113,8 +114,8 @@ class ScamLensPhase2ApiTests(unittest.TestCase):
         self.assertEqual(data["error"], "MISSING_TEXT")
 
     def test_5_malformed_json_returns_400(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post(
             "/api/analyze",
@@ -126,8 +127,8 @@ class ScamLensPhase2ApiTests(unittest.TestCase):
         self.assertEqual(data["error"], "INVALID_JSON")
 
     def test_6_unsupported_channel_returns_400(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post(
             "/api/analyze",
@@ -138,8 +139,8 @@ class ScamLensPhase2ApiTests(unittest.TestCase):
         self.assertEqual(data["error"], "UNSUPPORTED_CHANNEL")
 
     def test_7_oversized_input_returns_400(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post(
             "/api/analyze",

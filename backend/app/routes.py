@@ -2,8 +2,9 @@
 
 from datetime import datetime, timezone
 import sqlite3
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
+from app.auth import login_required
 from app.database import (
     clear_all_history,
     delete_analysis_by_id,
@@ -30,6 +31,7 @@ def _error_response(message: str, code: str, status_code: int = 400):
 
 def _try_save_analysis(
     db_path: str,
+    user_id: str,
     analysis_type: str,
     risk_score: int | None,
     risk_level: str | None,
@@ -41,6 +43,7 @@ def _try_save_analysis(
     try:
         record_id = save_analysis_record(
             db_path=db_path,
+            user_id=user_id,
             analysis_type=analysis_type,
             risk_score=risk_score,
             risk_level=risk_level,
@@ -142,6 +145,7 @@ def health_check():
 
 
 @api_bp.post("/analyze")
+@login_required
 def analyze_message():
     """Validate a message analysis request and run Approach + Hook + Risk Scoring."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -185,6 +189,7 @@ def analyze_message():
     response_payload = _full_analysis_response(approach_result, hooks_result, scoring, llm_result)
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
+        user_id=g.current_user["id"],
         analysis_type="message",
         risk_score=response_payload["risk_score"],
         risk_level=response_payload["risk_level"],
@@ -196,6 +201,7 @@ def analyze_message():
 
 
 @api_bp.post("/check-url")
+@login_required
 def check_url_endpoint():
     """Analyse a URL locally without fetching or opening it."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -218,6 +224,7 @@ def check_url_endpoint():
     response_payload = {"status": "completed", "input_type": "url", **result}
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
+        user_id=g.current_user["id"],
         analysis_type="url",
         risk_score=response_payload["risk_score"],
         risk_level=response_payload["risk_level"],
@@ -229,6 +236,7 @@ def check_url_endpoint():
 
 
 @api_bp.post("/scan-image")
+@login_required
 def scan_image_endpoint():
     """Scan an uploaded JPG/PNG/WEBP image in memory for QR codes."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -256,6 +264,7 @@ def scan_image_endpoint():
     )
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
+        user_id=g.current_user["id"],
         analysis_type="qr",
         risk_score=response_payload.get("risk_score"),
         risk_level=response_payload.get("risk_level"),
@@ -267,6 +276,7 @@ def scan_image_endpoint():
 
 
 @api_bp.post("/check-phone")
+@login_required
 def check_phone_endpoint():
     """Validate phone number format and metadata locally."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -293,6 +303,7 @@ def check_phone_endpoint():
     response_payload = {"status": "completed", "input_type": "phone", **result}
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
+        user_id=g.current_user["id"],
         analysis_type="phone",
         risk_score=response_payload["risk_score"],
         risk_level=response_payload["risk_level"],
@@ -304,11 +315,12 @@ def check_phone_endpoint():
 
 
 @api_bp.get("/history")
+@login_required
 def list_history():
     """Return recent analysis history items and aggregate SQLite statistics."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        data = get_history_summary(config.db_path)
+        data = get_history_summary(config.db_path, user_id=g.current_user["id"])
     except (sqlite3.Error, OSError):
         return _error_response("Unable to read analysis history.", "DATABASE_ERROR", 500)
 
@@ -316,11 +328,12 @@ def list_history():
 
 
 @api_bp.get("/history/<record_id>")
+@login_required
 def get_history_item(record_id: str):
     """Return a single analysis record by ID."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        item = get_analysis_by_id(config.db_path, record_id)
+        item = get_analysis_by_id(config.db_path, record_id, user_id=g.current_user["id"])
     except (sqlite3.Error, OSError):
         return _error_response("Unable to read analysis record.", "DATABASE_ERROR", 500)
 
@@ -331,11 +344,12 @@ def get_history_item(record_id: str):
 
 
 @api_bp.delete("/history/<record_id>")
+@login_required
 def delete_history_item(record_id: str):
     """Delete a single analysis record by ID."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        deleted = delete_analysis_by_id(config.db_path, record_id)
+        deleted = delete_analysis_by_id(config.db_path, record_id, user_id=g.current_user["id"])
     except (sqlite3.Error, OSError):
         return _error_response("Unable to delete analysis record.", "DATABASE_ERROR", 500)
 
@@ -346,11 +360,12 @@ def delete_history_item(record_id: str):
 
 
 @api_bp.delete("/history")
+@login_required
 def clear_history_endpoint():
     """Delete all analysis history records."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        count = clear_all_history(config.db_path)
+        count = clear_all_history(config.db_path, user_id=g.current_user["id"])
     except (sqlite3.Error, OSError):
         return _error_response("Unable to clear analysis history.", "DATABASE_ERROR", 500)
 

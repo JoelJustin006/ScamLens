@@ -2,9 +2,8 @@
 
 import unittest
 
-from app import create_app
-from app.config import AppConfig
 from detection.approach import analyze_approach
+from tests.helpers import make_test_app_and_client
 
 
 def _make_config() -> AppConfig:
@@ -145,8 +144,8 @@ class ApproachDetectionTests(unittest.TestCase):
         self.assertEqual(result["indicators"], [])
 
     def test_api_integration_and_secret_redaction(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post(
             "/api/analyze",

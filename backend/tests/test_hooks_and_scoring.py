@@ -2,11 +2,10 @@
 
 import unittest
 
-from app import create_app
-from app.config import AppConfig
 from detection.approach import analyze_approach
 from detection.hooks import detect_hooks
 from detection.scorer import calculate_risk, get_risk_level
+from tests.helpers import make_test_app_and_client
 
 
 def _make_config() -> AppConfig:
@@ -105,8 +104,8 @@ class RiskScoringTests(unittest.TestCase):
         self.assertTrue(len(scoring["score_breakdown"]["contributions"]) >= 5)
 
     def test_full_pipeline_api_response(self):
-        app = create_app(_make_config())
-        client = app.test_client()
+        tmp_dir, _app, client = make_test_app_and_client()
+        self.addCleanup(tmp_dir.cleanup)
 
         resp = client.post(
             "/api/analyze",

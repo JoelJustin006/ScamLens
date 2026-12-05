@@ -42,6 +42,15 @@ class Phase6DatabaseHistoryTests(unittest.TestCase):
         )
         self.app = create_app(self.config)
         self.client = self.app.test_client()
+        self.client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "History Tester",
+                "email": "history@example.com",
+                "password": "Password123",
+                "confirm_password": "Password123",
+            },
+        )
 
     def tearDown(self):
         self.tmp_dir.cleanup()
