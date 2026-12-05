@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import sqlite3
 from flask import Blueprint, current_app, g, jsonify, request
 
-from app.auth import login_required
+from app.auth import get_authenticated_user, login_required
 from app.database import (
     clear_all_history,
     delete_analysis_by_id,
@@ -31,7 +31,7 @@ def _error_response(message: str, code: str, status_code: int = 400):
 
 def _try_save_analysis(
     db_path: str,
-    user_id: str,
+    user: dict | None,
     analysis_type: str,
     risk_score: int | None,
     risk_level: str | None,
@@ -39,11 +39,13 @@ def _try_save_analysis(
     findings: dict,
     recommendations: list[str],
 ) -> dict:
-    """Persist analysis summary safely without failing the detection pipeline."""
+    """Persist analysis summary for registered users; skip persistence for guests."""
+    if user is None:
+        return {"saved": False, "reason": "guest_session_not_persisted"}
     try:
         record_id = save_analysis_record(
             db_path=db_path,
-            user_id=user_id,
+            user_id=user["id"],
             analysis_type=analysis_type,
             risk_score=risk_score,
             risk_level=risk_level,
@@ -145,7 +147,6 @@ def health_check():
 
 
 @api_bp.post("/analyze")
-@login_required
 def analyze_message():
     """Validate a message analysis request and run Approach + Hook + Risk Scoring."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -189,7 +190,7 @@ def analyze_message():
     response_payload = _full_analysis_response(approach_result, hooks_result, scoring, llm_result)
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
-        user_id=g.current_user["id"],
+        user=get_authenticated_user(),
         analysis_type="message",
         risk_score=response_payload["risk_score"],
         risk_level=response_payload["risk_level"],
@@ -201,7 +202,6 @@ def analyze_message():
 
 
 @api_bp.post("/check-url")
-@login_required
 def check_url_endpoint():
     """Analyse a URL locally without fetching or opening it."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -224,7 +224,7 @@ def check_url_endpoint():
     response_payload = {"status": "completed", "input_type": "url", **result}
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
-        user_id=g.current_user["id"],
+        user=get_authenticated_user(),
         analysis_type="url",
         risk_score=response_payload["risk_score"],
         risk_level=response_payload["risk_level"],
@@ -236,7 +236,6 @@ def check_url_endpoint():
 
 
 @api_bp.post("/scan-image")
-@login_required
 def scan_image_endpoint():
     """Scan an uploaded JPG/PNG/WEBP image in memory for QR codes."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -264,7 +263,7 @@ def scan_image_endpoint():
     )
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
-        user_id=g.current_user["id"],
+        user=get_authenticated_user(),
         analysis_type="qr",
         risk_score=response_payload.get("risk_score"),
         risk_level=response_payload.get("risk_level"),
@@ -276,7 +275,6 @@ def scan_image_endpoint():
 
 
 @api_bp.post("/check-phone")
-@login_required
 def check_phone_endpoint():
     """Validate phone number format and metadata locally."""
     config = current_app.config["SCAMLENS_CONFIG"]
@@ -303,7 +301,7 @@ def check_phone_endpoint():
     response_payload = {"status": "completed", "input_type": "phone", **result}
     response_payload["persistence"] = _try_save_analysis(
         db_path=config.db_path,
-        user_id=g.current_user["id"],
+        user=get_authenticated_user(),
         analysis_type="phone",
         risk_score=response_payload["risk_score"],
         risk_level=response_payload["risk_level"],

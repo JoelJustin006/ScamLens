@@ -124,23 +124,20 @@ class Phase65AuthTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/history/some-id").status_code, 401)
         self.assertEqual(self.client.delete("/api/history").status_code, 401)
 
-    def test_10_unauthenticated_analysis_access_returns_401(self):
-        self.assertEqual(
-            self.client.post("/api/analyze", json={"text": "Hello", "channel": "sms"}).status_code,
-            401,
-        )
-        self.assertEqual(
-            self.client.post("/api/check-url", json={"url": "https://example.com"}).status_code,
-            401,
-        )
-        self.assertEqual(
-            self.client.post("/api/scan-image").status_code,
-            401,
-        )
-        self.assertEqual(
-            self.client.post("/api/check-phone", json={"phone": "+919876543210"}).status_code,
-            401,
-        )
+    def test_10_guest_analysis_allowed_without_persistence_and_health_public(self):
+        analyze_resp = self.client.post("/api/analyze", json={"text": "Hello", "channel": "sms"})
+        self.assertEqual(analyze_resp.status_code, 200)
+        self.assertFalse(analyze_resp.get_json()["persistence"]["saved"])
+        self.assertEqual(analyze_resp.get_json()["persistence"]["reason"], "guest_session_not_persisted")
+
+        url_resp = self.client.post("/api/check-url", json={"url": "https://example.com"})
+        self.assertEqual(url_resp.status_code, 200)
+        self.assertFalse(url_resp.get_json()["persistence"]["saved"])
+
+        phone_resp = self.client.post("/api/check-phone", json={"phone": "+919876543210", "country": "IN"})
+        self.assertEqual(phone_resp.status_code, 200)
+        self.assertFalse(phone_resp.get_json()["persistence"]["saved"])
+
         # Health remains public
         self.assertEqual(self.client.get("/api/health").status_code, 200)
 
