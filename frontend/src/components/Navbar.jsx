@@ -78,8 +78,16 @@ export default function Navbar({
               </span>
               <button
                 type="button"
+                className="btn btn-glass btn-sm"
+                onClick={() => handleNav('login')}
+              >
+                <LogIn size={14} />
+                <span>Login</span>
+              </button>
+              <button
+                type="button"
                 className="btn btn-primary btn-sm"
-                onClick={onGetStarted}
+                onClick={() => handleNav('signup')}
               >
                 <span>Get Started</span>
                 <ArrowRight size={14} />
