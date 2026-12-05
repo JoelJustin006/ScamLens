@@ -4,6 +4,7 @@ import {
   ShieldCheck,
   AlertCircle,
   Sparkles,
+  Download,
 } from 'lucide-react'
 
 const SOURCE_LABELS = {
@@ -26,6 +27,35 @@ export default function UnifiedThreatReport({
   children,
 }) {
   const levelClass = riskLevel ? `risk-${riskLevel.toLowerCase()}` : ''
+
+  const handleExportJson = () => {
+    const sanitizedReport = {
+      report_version: '1.0',
+      exported_at: new Date().toISOString(),
+      analysis_type: sourceType,
+      risk_score: riskScore ?? null,
+      risk_level: riskLevel ?? null,
+      explanation: explanation || '',
+      evidence,
+      recommendations,
+      limitations,
+      disclaimer:
+        disclaimer ||
+        'ScamLens provides heuristic risk analysis only and does not verify sender or caller identity.',
+    }
+
+    const blob = new Blob([JSON.stringify(sanitizedReport, null, 2)], {
+      type: 'application/json',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `scamlens-${sourceType || 'threat'}-report.json`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <div className="results-section">
@@ -55,6 +85,16 @@ export default function UnifiedThreatReport({
           </div>
           <p>{explanation}</p>
         </div>
+
+        <button
+          type="button"
+          className="btn btn-glass btn-sm"
+          onClick={handleExportJson}
+          title="Export sanitised JSON report"
+        >
+          <Download size={15} />
+          <span>Export JSON</span>
+        </button>
       </div>
 
       {/* Optional LLM Summary */}

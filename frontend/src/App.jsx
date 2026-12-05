@@ -5,22 +5,10 @@ import DashboardPage from './pages/DashboardPage'
 import AnalysisPage from './pages/AnalysisPage'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
-const SESSION_KEY = 'scamlens_session_analyses'
-
-function loadSessionAnalyses() {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
 
 export default function App() {
   const [activePage, setActivePage] = useState('home')
   const [health, setHealth] = useState(null)
-  const [analyses, setAnalyses] = useState(loadSessionAnalyses)
   const [draft, setDraft] = useState(null)
   const [selectedResult, setSelectedResult] = useState(null)
 
@@ -43,14 +31,6 @@ export default function App() {
     }
   }, [])
 
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(analyses))
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [analyses])
-
   const handleNavigate = (page) => {
     setActivePage(page)
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -67,18 +47,8 @@ export default function App() {
     }
   }
 
-  const handleAnalysisComplete = ({ inputType = 'message', label, channel, result }) => {
-    const rawLabel = label || ''
-    const entry = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      inputType,
-      text: rawLabel,
-      textSnippet: rawLabel.length > 90 ? `${rawLabel.slice(0, 90)}...` : rawLabel,
-      channel,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      result,
-    }
-    setAnalyses((prev) => [entry, ...prev].slice(0, 25))
+  const handleAnalysisComplete = () => {
+    // Results are persisted in SQLite by the backend endpoints.
   }
 
   const handleSelectSample = (sample) => {
@@ -87,10 +57,19 @@ export default function App() {
     handleNavigate('analyze')
   }
 
-  const handleViewAnalysis = (entry) => {
-    setDraft({ tab: entry.inputType || 'message', text: entry.text, channel: entry.channel })
-    setSelectedResult(entry.result)
-    handleNavigate('analyze')
+  const handleOpenHistoryRecord = async (recordId) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/history/${recordId}`)
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.item?.findings) {
+        return
+      }
+      setDraft({ tab: data.item.analysis_type || 'message', text: '', channel: 'auto' })
+      setSelectedResult(data.item.findings)
+      handleNavigate('analyze')
+    } catch {
+      // Ignore transient navigation fetch errors
+    }
   }
 
   return (
@@ -111,10 +90,10 @@ export default function App() {
         )}
         {activePage === 'dashboard' && (
           <DashboardPage
-            analyses={analyses}
+            health={health}
             onNavigate={handleNavigate}
             onSelectSample={handleSelectSample}
-            onViewAnalysis={handleViewAnalysis}
+            onOpenHistoryRecord={handleOpenHistoryRecord}
           />
         )}
         {activePage === 'analyze' && (
