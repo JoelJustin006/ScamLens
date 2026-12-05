@@ -38,7 +38,7 @@ export default function DashboardPage({
     setLoading(true)
     setError('')
     try {
-      const res = await fetch(`${API_BASE_URL}/api/history`)
+      const res = await fetch(`${API_BASE_URL}/api/history`, { credentials: 'include' })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
         throw new Error(data?.message || 'Unable to load analysis history.')
@@ -62,7 +62,10 @@ export default function DashboardPage({
     setBusyId(id)
     setError('')
     try {
-      const res = await fetch(`${API_BASE_URL}/api/history/${id}`, { method: 'DELETE' })
+      const res = await fetch(`${API_BASE_URL}/api/history/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      })
       if (!res.ok) {
         const data = await res.json().catch(() => null)
         throw new Error(data?.message || 'Failed to delete record.')
@@ -79,7 +82,10 @@ export default function DashboardPage({
     setLoading(true)
     setError('')
     try {
-      const res = await fetch(`${API_BASE_URL}/api/history`, { method: 'DELETE' })
+      const res = await fetch(`${API_BASE_URL}/api/history`, {
+        method: 'DELETE',
+        credentials: 'include',
+      })
       if (!res.ok) {
         const data = await res.json().catch(() => null)
         throw new Error(data?.message || 'Failed to clear history.')

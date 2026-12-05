@@ -95,6 +95,7 @@ export default function AnalysisPage({
     try {
       const response = await fetch(`${API_BASE_URL}/api/analyze`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, channel }),
       })
@@ -123,6 +124,7 @@ export default function AnalysisPage({
     try {
       const response = await fetch(`${API_BASE_URL}/api/check-url`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urlInput }),
       })
@@ -163,6 +165,7 @@ export default function AnalysisPage({
       formData.append('image', qrFile)
       const response = await fetch(`${API_BASE_URL}/api/scan-image`, {
         method: 'POST',
+        credentials: 'include',
         body: formData,
       })
       const data = await response.json().catch(() => null)
@@ -195,6 +198,7 @@ export default function AnalysisPage({
     try {
       const response = await fetch(`${API_BASE_URL}/api/check-phone`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: phoneInput, country }),
       })
