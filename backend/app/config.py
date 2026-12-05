@@ -2,7 +2,10 @@
 
 from dataclasses import dataclass
 import os
+from pathlib import Path
 from dotenv import load_dotenv
+
+DEFAULT_DB_PATH = str(Path(__file__).resolve().parent.parent / "scamlens_history.db")
 
 SUPPORTED_LLM_PROVIDERS = ("rules", "groq", "ollama")
 SUPPORTED_CHANNELS = (
@@ -32,6 +35,7 @@ class AppConfig:
     ollama_base_url: str
     ollama_model: str
     frontend_origin: str
+    db_path: str = DEFAULT_DB_PATH
     max_text_length: int = MAX_TEXT_LENGTH
     supported_channels: tuple[str, ...] = SUPPORTED_CHANNELS
 
@@ -67,4 +71,5 @@ def load_config() -> AppConfig:
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").strip().rstrip("/"),
         ollama_model=os.getenv("OLLAMA_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b",
         frontend_origin=os.getenv("FRONTEND_ORIGIN", "http://localhost:5174").strip(),
+        db_path=os.getenv("SCAMLENS_DB_PATH", DEFAULT_DB_PATH).strip() or DEFAULT_DB_PATH,
     )

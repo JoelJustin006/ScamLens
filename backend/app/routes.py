@@ -1,8 +1,16 @@
 """API routes for the ScamLens backend."""
 
 from datetime import datetime, timezone
+import sqlite3
 from flask import Blueprint, current_app, jsonify, request
 
+from app.database import (
+    clear_all_history,
+    delete_analysis_by_id,
+    get_analysis_by_id,
+    get_history_summary,
+    save_analysis_record,
+)
 from app.providers import get_provider_status
 from detection.approach import analyze_approach
 from detection.hooks import detect_hooks
@@ -18,6 +26,31 @@ api_bp = Blueprint("api", __name__, url_prefix="/api")
 def _error_response(message: str, code: str, status_code: int = 400):
     """Return a consistent JSON error payload."""
     return jsonify({"error": code, "message": message, "status": "error"}), status_code
+
+
+def _try_save_analysis(
+    db_path: str,
+    analysis_type: str,
+    risk_score: int | None,
+    risk_level: str | None,
+    summary_source: str,
+    findings: dict,
+    recommendations: list[str],
+) -> dict:
+    """Persist analysis summary safely without failing the detection pipeline."""
+    try:
+        record_id = save_analysis_record(
+            db_path=db_path,
+            analysis_type=analysis_type,
+            risk_score=risk_score,
+            risk_level=risk_level,
+            summary_source=summary_source,
+            findings=findings,
+            recommendations=recommendations,
+        )
+        return {"saved": True, "analysis_id": record_id}
+    except (sqlite3.Error, OSError):
+        return {"saved": False, "error": "History persistence unavailable."}
 
 
 def _full_analysis_response(
@@ -69,6 +102,13 @@ def health_check():
     config = current_app.config["SCAMLENS_CONFIG"]
     provider_status = get_provider_status(config)
     ollama = provider_status["ollama"]
+    configured_provider = provider_status["llm_provider"]
+
+    fallback_active = (
+        not provider_status["llm_provider_supported"]
+        or (configured_provider == "groq" and not provider_status["groq_configured"])
+        or (configured_provider == "ollama" and not ollama["available"])
+    )
 
     return (
         jsonify(
@@ -77,7 +117,7 @@ def health_check():
                 "service": "ScamLens API",
                 "detection_engine": {
                     "status": "ready",
-                    "mode": "phase_5_multi_input",
+                    "mode": "phase_6_sqlite_unified",
                     "approach": "ready",
                     "hooks": "ready",
                     "risk_scoring": "ready",
@@ -85,9 +125,11 @@ def health_check():
                     "qr_scanner": "ready",
                     "phone_checker": "ready",
                 },
-                "llm_provider": provider_status["llm_provider"],
+                "persistence": {"backend": "sqlite"},
+                "llm_provider": configured_provider,
                 "llm_provider_supported": provider_status["llm_provider_supported"],
                 "fallback_provider": provider_status["fallback_provider"],
+                "llm_fallback_active": fallback_active,
                 "groq_configured": provider_status["groq_configured"],
                 "ollama_available": ollama["available"],
                 "ollama_model": ollama["model"],
@@ -106,33 +148,17 @@ def analyze_message():
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        return _error_response(
-            "Request body must be a valid JSON object.",
-            "INVALID_JSON",
-            400,
-        )
+        return _error_response("Request body must be a valid JSON object.", "INVALID_JSON", 400)
 
     if "text" not in payload or payload["text"] is None:
-        return _error_response(
-            "The 'text' field is required.",
-            "MISSING_TEXT",
-            400,
-        )
+        return _error_response("The 'text' field is required.", "MISSING_TEXT", 400)
 
     text = payload["text"]
     if not isinstance(text, str):
-        return _error_response(
-            "The 'text' field must be a string.",
-            "INVALID_TEXT_TYPE",
-            400,
-        )
+        return _error_response("The 'text' field must be a string.", "INVALID_TEXT_TYPE", 400)
 
     if not text.strip():
-        return _error_response(
-            "The 'text' field must not be empty.",
-            "EMPTY_TEXT",
-            400,
-        )
+        return _error_response("The 'text' field must not be empty.", "EMPTY_TEXT", 400)
 
     if len(text) > config.max_text_length:
         return _error_response(
@@ -144,11 +170,7 @@ def analyze_message():
     channel = payload.get("channel", "auto")
     if not isinstance(channel, str) or channel not in config.supported_channels:
         allowed = ", ".join(config.supported_channels)
-        return _error_response(
-            f"Unsupported channel. Supported values: {allowed}.",
-            "UNSUPPORTED_CHANNEL",
-            400,
-        )
+        return _error_response(f"Unsupported channel. Supported values: {allowed}.", "UNSUPPORTED_CHANNEL", 400)
 
     approach_result = analyze_approach(text=text, channel=channel)
     hooks_result = detect_hooks(text=text)
@@ -160,12 +182,23 @@ def analyze_message():
         scoring=scoring,
         config=config,
     )
-    return jsonify(_full_analysis_response(approach_result, hooks_result, scoring, llm_result)), 200
+    response_payload = _full_analysis_response(approach_result, hooks_result, scoring, llm_result)
+    response_payload["persistence"] = _try_save_analysis(
+        db_path=config.db_path,
+        analysis_type="message",
+        risk_score=response_payload["risk_score"],
+        risk_level=response_payload["risk_level"],
+        summary_source=text,
+        findings=response_payload,
+        recommendations=response_payload["recommendations"],
+    )
+    return jsonify(response_payload), 200
 
 
 @api_bp.post("/check-url")
 def check_url_endpoint():
     """Analyse a URL locally without fetching or opening it."""
+    config = current_app.config["SCAMLENS_CONFIG"]
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return _error_response("Request body must be a valid JSON object.", "INVALID_JSON", 400)
@@ -182,12 +215,23 @@ def check_url_endpoint():
     except ValueError as exc:
         return _error_response(str(exc), "INVALID_URL", 400)
 
-    return jsonify({"status": "completed", "input_type": "url", **result}), 200
+    response_payload = {"status": "completed", "input_type": "url", **result}
+    response_payload["persistence"] = _try_save_analysis(
+        db_path=config.db_path,
+        analysis_type="url",
+        risk_score=response_payload["risk_score"],
+        risk_level=response_payload["risk_level"],
+        summary_source=response_payload["normalized_url"],
+        findings=response_payload,
+        recommendations=response_payload["recommendations"],
+    )
+    return jsonify(response_payload), 200
 
 
 @api_bp.post("/scan-image")
 def scan_image_endpoint():
     """Scan an uploaded JPG/PNG/WEBP image in memory for QR codes."""
+    config = current_app.config["SCAMLENS_CONFIG"]
     uploaded = request.files.get("image") or request.files.get("file")
     if uploaded is None:
         return _error_response("An image file ('image') is required.", "MISSING_IMAGE", 400)
@@ -206,12 +250,26 @@ def scan_image_endpoint():
             code = "CORRUPTED_IMAGE"
         return _error_response(msg, code, 400)
 
-    return jsonify({"status": "completed", "input_type": "qr", **result}), 200
+    response_payload = {"status": "completed", "input_type": "qr", **result}
+    summary_source = (
+        f"QR ({result.get('content_type') or 'none'}): {result.get('decoded_content') or 'No QR detected'}"
+    )
+    response_payload["persistence"] = _try_save_analysis(
+        db_path=config.db_path,
+        analysis_type="qr",
+        risk_score=response_payload.get("risk_score"),
+        risk_level=response_payload.get("risk_level"),
+        summary_source=summary_source,
+        findings=response_payload,
+        recommendations=response_payload.get("recommendations", []),
+    )
+    return jsonify(response_payload), 200
 
 
 @api_bp.post("/check-phone")
 def check_phone_endpoint():
     """Validate phone number format and metadata locally."""
+    config = current_app.config["SCAMLENS_CONFIG"]
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return _error_response("Request body must be a valid JSON object.", "INVALID_JSON", 400)
@@ -232,4 +290,68 @@ def check_phone_endpoint():
     except ValueError as exc:
         return _error_response(str(exc), "INVALID_PHONE", 400)
 
-    return jsonify({"status": "completed", "input_type": "phone", **result}), 200
+    response_payload = {"status": "completed", "input_type": "phone", **result}
+    response_payload["persistence"] = _try_save_analysis(
+        db_path=config.db_path,
+        analysis_type="phone",
+        risk_score=response_payload["risk_score"],
+        risk_level=response_payload["risk_level"],
+        summary_source=f"{response_payload['normalized_number']} ({response_payload['country']})",
+        findings=response_payload,
+        recommendations=response_payload["recommendations"],
+    )
+    return jsonify(response_payload), 200
+
+
+@api_bp.get("/history")
+def list_history():
+    """Return recent analysis history items and aggregate SQLite statistics."""
+    config = current_app.config["SCAMLENS_CONFIG"]
+    try:
+        data = get_history_summary(config.db_path)
+    except (sqlite3.Error, OSError):
+        return _error_response("Unable to read analysis history.", "DATABASE_ERROR", 500)
+
+    return jsonify({"status": "ok", **data}), 200
+
+
+@api_bp.get("/history/<record_id>")
+def get_history_item(record_id: str):
+    """Return a single analysis record by ID."""
+    config = current_app.config["SCAMLENS_CONFIG"]
+    try:
+        item = get_analysis_by_id(config.db_path, record_id)
+    except (sqlite3.Error, OSError):
+        return _error_response("Unable to read analysis record.", "DATABASE_ERROR", 500)
+
+    if item is None:
+        return _error_response("Analysis record not found.", "NOT_FOUND", 404)
+
+    return jsonify({"status": "ok", "item": item}), 200
+
+
+@api_bp.delete("/history/<record_id>")
+def delete_history_item(record_id: str):
+    """Delete a single analysis record by ID."""
+    config = current_app.config["SCAMLENS_CONFIG"]
+    try:
+        deleted = delete_analysis_by_id(config.db_path, record_id)
+    except (sqlite3.Error, OSError):
+        return _error_response("Unable to delete analysis record.", "DATABASE_ERROR", 500)
+
+    if not deleted:
+        return _error_response("Analysis record not found.", "NOT_FOUND", 404)
+
+    return jsonify({"status": "ok", "deleted": True, "id": record_id}), 200
+
+
+@api_bp.delete("/history")
+def clear_history_endpoint():
+    """Delete all analysis history records."""
+    config = current_app.config["SCAMLENS_CONFIG"]
+    try:
+        count = clear_all_history(config.db_path)
+    except (sqlite3.Error, OSError):
+        return _error_response("Unable to clear analysis history.", "DATABASE_ERROR", 500)
+
+    return jsonify({"status": "ok", "deleted_count": count}), 200
