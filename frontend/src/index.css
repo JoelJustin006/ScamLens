@@ -1532,3 +1532,9 @@ body {
 .btn-subtle:hover {
   color: var(--text-primary);
 }
+
+.modal-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}

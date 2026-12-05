@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react'
 import Navbar from './components/Navbar'
 import EntryChoiceModal from './components/EntryChoiceModal'
 import DashboardGateModal from './components/DashboardGateModal'
+import GuestLogoutModal from './components/GuestLogoutModal'
 import HomePage from './pages/HomePage'
 import DashboardPage from './pages/DashboardPage'
 import AnalysisPage from './pages/AnalysisPage'
@@ -21,6 +22,8 @@ export default function App() {
   const [selectedResult, setSelectedResult] = useState(null)
   const [showEntryModal, setShowEntryModal] = useState(false)
   const [showDashboardGate, setShowDashboardGate] = useState(false)
+  const [showGuestLogoutModal, setShowGuestLogoutModal] = useState(false)
+  const [guestResetCounter, setGuestResetCounter] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -103,6 +106,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const handleConfirmGuestLogout = () => {
+    setShowGuestLogoutModal(false)
+    setShowEntryModal(false)
+    setShowDashboardGate(false)
+    setGuestMode(false)
+    setSelectedResult(null)
+    setDraft(null)
+    setGuestResetCounter((c) => c + 1)
+    setActivePage('home')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   const handleLogout = async () => {
     try {
       await fetch(`${API_BASE_URL}/api/auth/logout`, {
@@ -161,6 +176,7 @@ export default function App() {
         onNavigate={handleNavigate}
         onScrollSection={handleScrollSection}
         onGetStarted={handleGetStarted}
+        onGuestLogout={() => setShowGuestLogoutModal(true)}
         onLogout={handleLogout}
         backendOnline={health?.status === 'ok'}
       />
@@ -202,6 +218,7 @@ export default function App() {
             )}
             {effectivePage === 'analyze' && (user || guestMode) && (
               <AnalysisPage
+                key={user ? user.id : `guest-${guestResetCounter}`}
                 isGuest={!user}
                 onRequestLogin={() => handleNavigate('login')}
                 initialDraft={draft}
@@ -228,6 +245,13 @@ export default function App() {
           onCreateAccount={() => { setShowDashboardGate(false); setActivePage('signup') }}
           onContinueAsGuest={handleContinueAsGuest}
           onClose={() => setShowDashboardGate(false)}
+        />
+      )}
+
+      {showGuestLogoutModal && (
+        <GuestLogoutModal
+          onConfirm={handleConfirmGuestLogout}
+          onCancel={() => setShowGuestLogoutModal(false)}
         />
       )}
     </div>

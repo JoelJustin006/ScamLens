@@ -18,6 +18,7 @@ export default function Navbar({
   onNavigate,
   onScrollSection,
   onGetStarted,
+  onGuestLogout,
   onLogout,
   backendOnline,
 }) {
@@ -129,6 +130,14 @@ export default function Navbar({
               <button
                 type="button"
                 className="btn btn-glass btn-sm"
+                onClick={onGuestLogout}
+              >
+                <LogOut size={14} />
+                <span>Logout</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
                 onClick={() => handleNav('login')}
               >
                 <LogIn size={14} />
