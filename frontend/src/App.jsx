@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import Navbar from './components/Navbar'
+import EntryChoiceModal from './components/EntryChoiceModal'
+import DashboardGateModal from './components/DashboardGateModal'
 import HomePage from './pages/HomePage'
 import DashboardPage from './pages/DashboardPage'
 import AnalysisPage from './pages/AnalysisPage'
@@ -8,16 +10,17 @@ import LoginPage from './pages/LoginPage'
 import SignUpPage from './pages/SignUpPage'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
-const PROTECTED_PAGES = new Set(['dashboard', 'analyze'])
 
 export default function App() {
   const [activePage, setActivePage] = useState('home')
-  const [postLoginTarget, setPostLoginTarget] = useState('dashboard')
+  const [guestMode, setGuestMode] = useState(false)
   const [user, setUser] = useState(null)
   const [authChecked, setAuthChecked] = useState(false)
   const [health, setHealth] = useState(null)
   const [draft, setDraft] = useState(null)
   const [selectedResult, setSelectedResult] = useState(null)
+  const [showEntryModal, setShowEntryModal] = useState(false)
+  const [showDashboardGate, setShowDashboardGate] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -25,9 +28,7 @@ export default function App() {
     fetch(`${API_BASE_URL}/api/health`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (active && data) {
-          setHealth(data)
-        }
+        if (active && data) setHealth(data)
       })
       .catch(() => {
         if (active) setHealth(null)
@@ -54,13 +55,31 @@ export default function App() {
   }, [])
 
   const handleNavigate = (page) => {
-    if (PROTECTED_PAGES.has(page) && !user) {
-      setPostLoginTarget(page)
-      setActivePage('login')
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (page === 'dashboard' && !user) {
+      setShowDashboardGate(true)
+      return
+    }
+    if (page === 'analyze' && !user && !guestMode) {
+      setShowEntryModal(true)
       return
     }
     setActivePage(page)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleGetStarted = () => {
+    if (user) {
+      handleNavigate('analyze')
+      return
+    }
+    setShowEntryModal(true)
+  }
+
+  const handleContinueAsGuest = () => {
+    setShowEntryModal(false)
+    setShowDashboardGate(false)
+    setGuestMode(true)
+    setActivePage('analyze')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -77,9 +96,10 @@ export default function App() {
 
   const handleAuthSuccess = (authenticatedUser) => {
     setUser(authenticatedUser)
-    const target = PROTECTED_PAGES.has(postLoginTarget) ? postLoginTarget : 'dashboard'
-    setPostLoginTarget('dashboard')
-    setActivePage(target)
+    setGuestMode(false)
+    setShowEntryModal(false)
+    setShowDashboardGate(false)
+    setActivePage('dashboard')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -90,9 +110,10 @@ export default function App() {
         credentials: 'include',
       })
     } catch {
-      // Clear local auth state even if network request fails
+      // Clear local auth state even if network fails
     }
     setUser(null)
+    setGuestMode(false)
     setSelectedResult(null)
     setDraft(null)
     setActivePage('home')
@@ -107,7 +128,7 @@ export default function App() {
 
   const handleOpenHistoryRecord = async (recordId) => {
     if (!user) {
-      handleNavigate('login')
+      setShowDashboardGate(true)
       return
     }
     try {
@@ -126,8 +147,7 @@ export default function App() {
     }
   }
 
-  const effectivePage =
-    PROTECTED_PAGES.has(activePage) && !user ? 'login' : activePage
+  const effectivePage = activePage === 'dashboard' && !user ? 'home' : activePage
 
   return (
     <div className="app-shell">
@@ -136,9 +156,11 @@ export default function App() {
 
       <Navbar
         user={user}
+        guestMode={guestMode}
         activePage={effectivePage}
         onNavigate={handleNavigate}
         onScrollSection={handleScrollSection}
+        onGetStarted={handleGetStarted}
         onLogout={handleLogout}
         backendOnline={health?.status === 'ok'}
       />
@@ -152,7 +174,11 @@ export default function App() {
         ) : (
           <>
             {effectivePage === 'home' && (
-              <HomePage onNavigate={handleNavigate} health={health} />
+              <HomePage
+                onNavigate={handleNavigate}
+                onGetStarted={handleGetStarted}
+                health={health}
+              />
             )}
             {effectivePage === 'login' && (
               <LoginPage
@@ -174,8 +200,10 @@ export default function App() {
                 onOpenHistoryRecord={handleOpenHistoryRecord}
               />
             )}
-            {effectivePage === 'analyze' && user && (
+            {effectivePage === 'analyze' && (user || guestMode) && (
               <AnalysisPage
+                isGuest={!user}
+                onRequestLogin={() => handleNavigate('login')}
                 initialDraft={draft}
                 initialResult={selectedResult}
                 onAnalysisComplete={() => {}}
@@ -184,6 +212,24 @@ export default function App() {
           </>
         )}
       </main>
+
+      {showEntryModal && (
+        <EntryChoiceModal
+          onContinueAsGuest={handleContinueAsGuest}
+          onLogin={() => { setShowEntryModal(false); setActivePage('login') }}
+          onSignUp={() => { setShowEntryModal(false); setActivePage('signup') }}
+          onClose={() => setShowEntryModal(false)}
+        />
+      )}
+
+      {showDashboardGate && (
+        <DashboardGateModal
+          onSignIn={() => { setShowDashboardGate(false); setActivePage('login') }}
+          onCreateAccount={() => { setShowDashboardGate(false); setActivePage('signup') }}
+          onContinueAsGuest={handleContinueAsGuest}
+          onClose={() => setShowDashboardGate(false)}
+        />
+      )}
     </div>
   )
 }

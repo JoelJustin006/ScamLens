@@ -55,7 +55,7 @@ const WORKFLOW_STEPS = [
   { step: '05', title: 'Show Recommendations', desc: 'Review matched evidence phrases and actionable steps to protect yourself.' },
 ]
 
-export default function HomePage({ onNavigate, health }) {
+export default function HomePage({ onNavigate, onGetStarted, health }) {
   return (
     <div className="home-page">
       {/* Hero Section */}
@@ -75,7 +75,7 @@ export default function HomePage({ onNavigate, health }) {
             <button
               type="button"
               className="btn btn-primary btn-lg"
-              onClick={() => onNavigate('analyze')}
+              onClick={onGetStarted}
             >
               <span>Analyse a Scam</span>
               <ArrowRight size={18} />

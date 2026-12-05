@@ -34,6 +34,8 @@ const COUNTRY_OPTIONS = [
 ]
 
 export default function AnalysisPage({
+  isGuest = false,
+  onRequestLogin,
   initialDraft,
   initialResult,
   onAnalysisComplete,
@@ -232,6 +234,17 @@ export default function AnalysisPage({
             Analyse suspicious messages, URLs, QR code images, and phone numbers using deterministic local checks.
           </p>
         </div>
+        {isGuest && (
+          <div className="guest-notice">
+            <span className="guest-badge">Guest Mode</span>
+            <span className="muted-sm">Results are not saved to history.</span>
+            {onRequestLogin && (
+              <button type="button" className="text-link" onClick={onRequestLogin}>
+                Sign in to save
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Mode Tabs */}

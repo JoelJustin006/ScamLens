@@ -8,13 +8,16 @@ import {
   LogOut,
   User,
   ChevronDown,
+  Lock,
 } from 'lucide-react'
 
 export default function Navbar({
   user,
+  guestMode,
   activePage,
   onNavigate,
   onScrollSection,
+  onGetStarted,
   onLogout,
   backendOnline,
 }) {
@@ -39,7 +42,7 @@ export default function Navbar({
           <span className="brand-name">ScamLens</span>
         </button>
 
-        {!user ? (
+        {!user && !guestMode && (
           <>
             <nav className="nav-links" aria-label="Public Navigation">
               <button
@@ -63,21 +66,6 @@ export default function Navbar({
               >
                 How It Works
               </button>
-              <button
-                type="button"
-                className={`nav-link ${activePage === 'login' ? 'active' : ''}`}
-                onClick={() => handleNav('login')}
-              >
-                <LogIn size={15} />
-                <span>Login</span>
-              </button>
-              <button
-                type="button"
-                className={`nav-link ${activePage === 'signup' ? 'active' : ''}`}
-                onClick={() => handleNav('signup')}
-              >
-                <span>Sign Up</span>
-              </button>
             </nav>
 
             <div className="nav-actions">
@@ -91,16 +79,60 @@ export default function Navbar({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => handleNav('login')}
+                onClick={onGetStarted}
               >
                 <span>Get Started</span>
                 <ArrowRight size={14} />
               </button>
             </div>
           </>
-        ) : (
+        )}
+
+        {!user && guestMode && (
           <>
-            <nav className="nav-links" aria-label="Authenticated Navigation">
+            <nav className="nav-links" aria-label="Guest Navigation">
+              <button
+                type="button"
+                className={`nav-link ${activePage === 'home' ? 'active' : ''}`}
+                onClick={() => handleNav('home')}
+              >
+                Home
+              </button>
+              <button
+                type="button"
+                className={`nav-link ${activePage === 'analyze' ? 'active' : ''}`}
+                onClick={() => handleNav('analyze')}
+              >
+                <Search size={15} />
+                <span>Analysis</span>
+              </button>
+              <button
+                type="button"
+                className="nav-link"
+                onClick={() => handleNav('dashboard')}
+              >
+                <Lock size={14} className="muted-icon" />
+                <span>Dashboard</span>
+              </button>
+            </nav>
+
+            <div className="nav-actions">
+              <span className="guest-badge">Guest Mode</span>
+              <button
+                type="button"
+                className="btn btn-glass btn-sm"
+                onClick={() => handleNav('login')}
+              >
+                <LogIn size={14} />
+                <span>Sign In</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {user && (
+          <>
+            <nav className="nav-links" aria-label="Registered Navigation">
               <button
                 type="button"
                 className={`nav-link ${activePage === 'home' ? 'active' : ''}`}
