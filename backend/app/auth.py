@@ -2,11 +2,11 @@
 
 from functools import wraps
 import re
-import sqlite3
 from flask import Blueprint, current_app, g, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from app.database import (
+    DatabaseErrors,
     create_session,
     create_user,
     delete_session,
@@ -38,8 +38,8 @@ def get_authenticated_user():
         return None
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        return get_valid_session_user(config.db_path, sid)
-    except (sqlite3.Error, OSError):
+        return get_valid_session_user(config.db_target, sid)
+    except DatabaseErrors:
         return None
 
 
@@ -88,14 +88,14 @@ def register():
         return _auth_error("Passwords do not match.", "PASSWORD_MISMATCH", 400)
 
     try:
-        existing = get_user_by_email(config.db_path, email)
+        existing = get_user_by_email(config.db_target, email)
         if existing is not None:
             return _auth_error("An account with this email already exists.", "EMAIL_EXISTS", 409)
 
         password_hash = generate_password_hash(password)
-        user = create_user(config.db_path, full_name, email, password_hash)
-        sid = create_session(config.db_path, user["id"], config.session_lifetime_hours)
-    except (sqlite3.Error, OSError):
+        user = create_user(config.db_target, full_name, email, password_hash)
+        sid = create_session(config.db_target, user["id"], config.session_lifetime_hours)
+    except DatabaseErrors:
         return _auth_error("Unable to complete registration.", "DATABASE_ERROR", 500)
 
     session.clear()
@@ -119,12 +119,12 @@ def login():
         return _auth_error("Email and password are required.", "MISSING_CREDENTIALS", 400)
 
     try:
-        user_row = get_user_by_email(config.db_path, email)
+        user_row = get_user_by_email(config.db_target, email)
         if user_row is None or not check_password_hash(user_row["password_hash"], password):
             return _auth_error("Invalid email or password.", "INVALID_CREDENTIALS", 401)
 
-        sid = create_session(config.db_path, user_row["id"], config.session_lifetime_hours)
-    except (sqlite3.Error, OSError):
+        sid = create_session(config.db_target, user_row["id"], config.session_lifetime_hours)
+    except DatabaseErrors:
         return _auth_error("Unable to process login.", "DATABASE_ERROR", 500)
 
     session.clear()
@@ -146,8 +146,8 @@ def logout():
     sid = session.get("sid")
     if sid:
         try:
-            delete_session(config.db_path, sid)
-        except (sqlite3.Error, OSError):
+            delete_session(config.db_target, sid)
+        except DatabaseErrors:
             pass
     session.clear()
     return jsonify({"status": "ok", "logged_out": True}), 200

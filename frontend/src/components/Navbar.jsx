@@ -9,6 +9,7 @@ import {
   User,
   ChevronDown,
   Lock,
+  Settings,
 } from 'lucide-react'
 
 export default function Navbar({
@@ -21,8 +22,41 @@ export default function Navbar({
   onGuestLogout,
   onLogout,
   backendOnline,
+  healthStatus,
+  health,
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+
+  const resolvedStatus = healthStatus || (backendOnline ? 'online' : 'offline')
+  const dbInfo = health?.persistence
+  const dbLabel = dbInfo
+    ? `${dbInfo.backend || 'database'} ${dbInfo.connected ? 'connected' : 'disconnected'}`
+    : ''
+
+  const apiBadgeLabel =
+    resolvedStatus === 'checking'
+      ? 'Checking...'
+      : resolvedStatus === 'online'
+        ? 'API Online'
+        : resolvedStatus === 'degraded'
+          ? 'API Degraded'
+          : 'API Offline'
+
+  const apiBadgeTitle =
+    resolvedStatus === 'checking'
+      ? 'Checking backend API and database connectivity...'
+      : resolvedStatus === 'online'
+        ? `API Connected${dbLabel ? ` (${dbLabel})` : ''}`
+        : resolvedStatus === 'degraded'
+          ? `API Reachable, Database Issue${dbLabel ? ` (${dbLabel})` : ''}`
+          : 'API Unreachable'
+
+  const apiStatusIndicator = (
+    <span className={`api-dot ${resolvedStatus}`} title={apiBadgeTitle}>
+      <span className="dot" />
+      {apiBadgeLabel}
+    </span>
+  )
 
   const handleNav = (page) => {
     setMenuOpen(false)
@@ -70,17 +104,11 @@ export default function Navbar({
             </nav>
 
             <div className="nav-actions">
-              <span
-                className={`api-dot ${backendOnline ? 'online' : 'offline'}`}
-                title={backendOnline ? 'API Connected' : 'API Unreachable'}
-              >
-                <span className="dot" />
-                {backendOnline ? 'API Ready' : 'API Offline'}
-              </span>
+              {apiStatusIndicator}
               <button
                 type="button"
                 className="btn btn-glass btn-sm"
-                onClick={() => handleNav('login')}
+                onClick={onGetStarted}
               >
                 <LogIn size={14} />
                 <span>Login</span>
@@ -88,7 +116,7 @@ export default function Navbar({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => handleNav('signup')}
+                onClick={onGetStarted}
               >
                 <span>Get Started</span>
                 <ArrowRight size={14} />
@@ -138,7 +166,7 @@ export default function Navbar({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => handleNav('login')}
+                onClick={onGetStarted}
               >
                 <LogIn size={14} />
                 <span>Sign In</span>
@@ -176,13 +204,7 @@ export default function Navbar({
             </nav>
 
             <div className="nav-actions">
-              <span
-                className={`api-dot ${backendOnline ? 'online' : 'offline'}`}
-                title={backendOnline ? 'API Connected' : 'API Unreachable'}
-              >
-                <span className="dot" />
-                {backendOnline ? 'API Ready' : 'API Offline'}
-              </span>
+              {apiStatusIndicator}
 
               <div className="user-menu-wrap">
                 <button
@@ -218,6 +240,15 @@ export default function Navbar({
                       <Search size={15} />
                       <span>Analysis</span>
                     </button>
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      onClick={() => handleNav('settings')}
+                    >
+                      <Settings size={15} />
+                      <span>Account Settings</span>
+                    </button>
+                    <div className="dropdown-divider" role="separator" />
                     <button
                       type="button"
                       className="dropdown-item danger"

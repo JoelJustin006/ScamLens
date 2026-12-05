@@ -9,15 +9,42 @@ import DashboardPage from './pages/DashboardPage'
 import AnalysisPage from './pages/AnalysisPage'
 import LoginPage from './pages/LoginPage'
 import SignUpPage from './pages/SignUpPage'
+import AccountSettingsPage from './pages/AccountSettingsPage'
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+
+const PATH_TO_PAGE = {
+  '/': 'home',
+  '/dashboard': 'dashboard',
+  '/analysis': 'analyze',
+  '/analyze': 'analyze',
+  '/settings': 'settings',
+  '/account-settings': 'settings',
+  '/login': 'login',
+  '/signup': 'signup',
+}
+
+const PAGE_TO_PATH = {
+  home: '/',
+  dashboard: '/dashboard',
+  analyze: '/analysis',
+  settings: '/settings',
+  login: '/login',
+  signup: '/signup',
+}
+
+function getInitialPageFromPath() {
+  const normalized = (window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/'
+  return PATH_TO_PAGE[normalized] || 'home'
+}
 
 export default function App() {
-  const [activePage, setActivePage] = useState('home')
-  const [guestMode, setGuestMode] = useState(false)
+  const [activePage, setActivePage] = useState(getInitialPageFromPath)
+  const [guestMode, setGuestMode] = useState(() => getInitialPageFromPath() === 'analyze')
   const [user, setUser] = useState(null)
   const [authChecked, setAuthChecked] = useState(false)
   const [health, setHealth] = useState(null)
+  const [healthStatus, setHealthStatus] = useState('checking')
   const [draft, setDraft] = useState(null)
   const [selectedResult, setSelectedResult] = useState(null)
   const [showEntryModal, setShowEntryModal] = useState(false)
@@ -31,10 +58,19 @@ export default function App() {
     fetch(`${API_BASE_URL}/api/health`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (active && data) setHealth(data)
+        if (!active) return
+        if (data) {
+          setHealth(data)
+          setHealthStatus(data.status === 'ok' ? 'online' : 'degraded')
+        } else {
+          setHealth(null)
+          setHealthStatus('offline')
+        }
       })
       .catch(() => {
-        if (active) setHealth(null)
+        if (!active) return
+        setHealth(null)
+        setHealthStatus('offline')
       })
 
     fetch(`${API_BASE_URL}/api/auth/me`, { credentials: 'include' })
@@ -57,8 +93,27 @@ export default function App() {
     }
   }, [])
 
+  useEffect(() => {
+    const targetPath = PAGE_TO_PATH[activePage] || '/'
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ page: activePage }, '', targetPath)
+    }
+  }, [activePage])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = getInitialPageFromPath()
+      if (next === 'analyze' && !user) {
+        setGuestMode(true)
+      }
+      setActivePage(next)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [user])
+
   const handleNavigate = (page) => {
-    if (page === 'dashboard' && !user) {
+    if ((page === 'dashboard' || page === 'settings') && !user) {
       setShowDashboardGate(true)
       return
     }
@@ -162,7 +217,10 @@ export default function App() {
     }
   }
 
-  const effectivePage = activePage === 'dashboard' && !user ? 'home' : activePage
+  const effectivePage =
+    (activePage === 'dashboard' || activePage === 'settings') && authChecked && !user
+      ? 'login'
+      : activePage
 
   return (
     <div className="app-shell">
@@ -179,6 +237,8 @@ export default function App() {
         onGuestLogout={() => setShowGuestLogoutModal(true)}
         onLogout={handleLogout}
         backendOnline={health?.status === 'ok'}
+        healthStatus={healthStatus}
+        health={health}
       />
 
       <main className="main-container">
@@ -220,10 +280,33 @@ export default function App() {
               <AnalysisPage
                 key={user ? user.id : `guest-${guestResetCounter}`}
                 isGuest={!user}
-                onRequestLogin={() => handleNavigate('login')}
+                onRequestLogin={handleGetStarted}
                 initialDraft={draft}
                 initialResult={selectedResult}
                 onAnalysisComplete={() => {}}
+              />
+            )}
+            {effectivePage === 'settings' && user && (
+              <AccountSettingsPage
+                user={user}
+                onUserUpdated={(updatedUser) => setUser(updatedUser)}
+                onLoggedOutAll={() => {
+                  setUser(null)
+                  setSelectedResult(null)
+                  setDraft(null)
+                  setActivePage('login')
+                }}
+                onAccountDeleted={() => {
+                  setUser(null)
+                  setGuestMode(false)
+                  setSelectedResult(null)
+                  setDraft(null)
+                  setActivePage('home')
+                }}
+                onSessionExpired={() => {
+                  setUser(null)
+                  setActivePage('login')
+                }}
               />
             )}
           </>

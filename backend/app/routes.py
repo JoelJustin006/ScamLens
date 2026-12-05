@@ -1,11 +1,12 @@
 """API routes for the ScamLens backend."""
 
 from datetime import datetime, timezone
-import sqlite3
 from flask import Blueprint, current_app, g, jsonify, request
 
 from app.auth import get_authenticated_user, login_required
 from app.database import (
+    DatabaseErrors,
+    check_db_health,
     clear_all_history,
     delete_analysis_by_id,
     get_analysis_by_id,
@@ -30,7 +31,7 @@ def _error_response(message: str, code: str, status_code: int = 400):
 
 
 def _try_save_analysis(
-    db_path: str,
+    db_target: str,
     user: dict | None,
     analysis_type: str,
     risk_score: int | None,
@@ -44,7 +45,7 @@ def _try_save_analysis(
         return {"saved": False, "reason": "guest_session_not_persisted"}
     try:
         record_id = save_analysis_record(
-            db_path=db_path,
+            db_target=db_target,
             user_id=user["id"],
             analysis_type=analysis_type,
             risk_score=risk_score,
@@ -54,7 +55,7 @@ def _try_save_analysis(
             recommendations=recommendations,
         )
         return {"saved": True, "analysis_id": record_id}
-    except (sqlite3.Error, OSError):
+    except DatabaseErrors:
         return {"saved": False, "error": "History persistence unavailable."}
 
 
@@ -74,6 +75,10 @@ def _full_analysis_response(
             if phrase not in combined_evidence:
                 combined_evidence.append(phrase)
 
+    detection_methods = ["deterministic_rules"]
+    if llm_result.get("used"):
+        detection_methods.append(f"llm_{llm_result['provider']}")
+
     notes = [
         "Approach detection completed.",
         "Hook detection completed.",
@@ -84,18 +89,30 @@ def _full_analysis_response(
     elif llm_result.get("fallback_reason"):
         notes.append(llm_result["fallback_reason"])
 
+    limitations = [
+        "Deterministic rules only: ScamLens does not verify sender identity or external threat-intel reputation."
+    ]
+    lang_limit = (approach_result.get("language_info") or {}).get("limitation")
+    if lang_limit:
+        limitations.append(lang_limit)
+
     return {
         "status": "completed",
         "input_type": "message",
+        "analysis_type": "message",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "approach": approach_result,
         "hooks": hooks_result,
         "risk_score": scoring["risk_score"],
         "risk_level": scoring["risk_level"],
+        "verification_status": scoring["verification_status"],
+        "detection_methods": detection_methods,
         "score_breakdown": scoring["score_breakdown"],
         "evidence": combined_evidence,
         "recommendations": scoring["recommendations"],
         "explanation": scoring["explanation"],
         "llm_explanation": llm_result,
+        "limitations": limitations,
         "disclaimer": scoring["disclaimer"],
         "notes": notes,
     }
@@ -108,17 +125,41 @@ def health_check():
     provider_status = get_provider_status(config)
     ollama = provider_status["ollama"]
     configured_provider = provider_status["llm_provider"]
+    groq_ready = provider_status["groq_configured"] and bool(config.groq_model)
 
-    fallback_active = (
-        not provider_status["llm_provider_supported"]
-        or (configured_provider == "groq" and not provider_status["groq_configured"])
-        or (configured_provider == "ollama" and not ollama["available"])
-    )
+    if configured_provider == "ollama":
+        if ollama["available"]:
+            active_provider = "ollama"
+            active_model = ollama["model"]
+            fallback_active = False
+        elif groq_ready:
+            active_provider = "groq"
+            active_model = config.groq_model
+            fallback_active = True
+        else:
+            active_provider = "rules"
+            active_model = None
+            fallback_active = True
+    elif configured_provider == "groq":
+        if groq_ready:
+            active_provider = "groq"
+            active_model = config.groq_model
+            fallback_active = False
+        else:
+            active_provider = "rules"
+            active_model = None
+            fallback_active = True
+    else:
+        active_provider = "rules"
+        active_model = None
+        fallback_active = not provider_status["llm_provider_supported"]
+
+    db_health = check_db_health(config.db_target)
 
     return (
         jsonify(
             {
-                "status": "ok",
+                "status": "ok" if db_health["connected"] else "degraded",
                 "service": "ScamLens API",
                 "detection_engine": {
                     "status": "ready",
@@ -130,8 +171,10 @@ def health_check():
                     "qr_scanner": "ready",
                     "phone_checker": "ready",
                 },
-                "persistence": {"backend": "sqlite"},
+                "persistence": db_health,
                 "llm_provider": configured_provider,
+                "active_provider": active_provider,
+                "active_model": active_model,
                 "llm_provider_supported": provider_status["llm_provider_supported"],
                 "fallback_provider": provider_status["fallback_provider"],
                 "llm_fallback_active": fallback_active,
@@ -180,16 +223,17 @@ def analyze_message():
     approach_result = analyze_approach(text=text, channel=channel)
     hooks_result = detect_hooks(text=text)
     scoring = calculate_risk(approach=approach_result, hooks=hooks_result)
+    evaluated_hooks = scoring.get("evaluated_hooks", hooks_result)
     llm_result = generate_llm_explanation(
         text=text,
         approach=approach_result,
-        hooks=hooks_result,
+        hooks=evaluated_hooks,
         scoring=scoring,
         config=config,
     )
-    response_payload = _full_analysis_response(approach_result, hooks_result, scoring, llm_result)
-    response_payload["persistence"] = _try_save_analysis(
-        db_path=config.db_path,
+    response_payload = _full_analysis_response(approach_result, evaluated_hooks, scoring, llm_result)
+    persistence = _try_save_analysis(
+        db_target=config.db_target,
         user=get_authenticated_user(),
         analysis_type="message",
         risk_score=response_payload["risk_score"],
@@ -198,6 +242,8 @@ def analyze_message():
         findings=response_payload,
         recommendations=response_payload["recommendations"],
     )
+    response_payload["persistence"] = persistence
+    response_payload["analysis_id"] = persistence.get("analysis_id")
     return jsonify(response_payload), 200
 
 
@@ -221,9 +267,15 @@ def check_url_endpoint():
     except ValueError as exc:
         return _error_response(str(exc), "INVALID_URL", 400)
 
-    response_payload = {"status": "completed", "input_type": "url", **result}
-    response_payload["persistence"] = _try_save_analysis(
-        db_path=config.db_path,
+    response_payload = {
+        "status": "completed",
+        "input_type": "url",
+        "analysis_type": "url",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        **result,
+    }
+    persistence = _try_save_analysis(
+        db_target=config.db_target,
         user=get_authenticated_user(),
         analysis_type="url",
         risk_score=response_payload["risk_score"],
@@ -232,6 +284,8 @@ def check_url_endpoint():
         findings=response_payload,
         recommendations=response_payload["recommendations"],
     )
+    response_payload["persistence"] = persistence
+    response_payload["analysis_id"] = persistence.get("analysis_id")
     return jsonify(response_payload), 200
 
 
@@ -257,12 +311,18 @@ def scan_image_endpoint():
             code = "CORRUPTED_IMAGE"
         return _error_response(msg, code, 400)
 
-    response_payload = {"status": "completed", "input_type": "qr", **result}
+    response_payload = {
+        "status": "completed",
+        "input_type": "qr",
+        "analysis_type": "qr",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        **result,
+    }
     summary_source = (
         f"QR ({result.get('content_type') or 'none'}): {result.get('decoded_content') or 'No QR detected'}"
     )
-    response_payload["persistence"] = _try_save_analysis(
-        db_path=config.db_path,
+    persistence = _try_save_analysis(
+        db_target=config.db_target,
         user=get_authenticated_user(),
         analysis_type="qr",
         risk_score=response_payload.get("risk_score"),
@@ -271,6 +331,8 @@ def scan_image_endpoint():
         findings=response_payload,
         recommendations=response_payload.get("recommendations", []),
     )
+    response_payload["persistence"] = persistence
+    response_payload["analysis_id"] = persistence.get("analysis_id")
     return jsonify(response_payload), 200
 
 
@@ -298,9 +360,15 @@ def check_phone_endpoint():
     except ValueError as exc:
         return _error_response(str(exc), "INVALID_PHONE", 400)
 
-    response_payload = {"status": "completed", "input_type": "phone", **result}
-    response_payload["persistence"] = _try_save_analysis(
-        db_path=config.db_path,
+    response_payload = {
+        "status": "completed",
+        "input_type": "phone",
+        "analysis_type": "phone",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        **result,
+    }
+    persistence = _try_save_analysis(
+        db_target=config.db_target,
         user=get_authenticated_user(),
         analysis_type="phone",
         risk_score=response_payload["risk_score"],
@@ -309,6 +377,8 @@ def check_phone_endpoint():
         findings=response_payload,
         recommendations=response_payload["recommendations"],
     )
+    response_payload["persistence"] = persistence
+    response_payload["analysis_id"] = persistence.get("analysis_id")
     return jsonify(response_payload), 200
 
 
@@ -318,8 +388,8 @@ def list_history():
     """Return recent analysis history items and aggregate SQLite statistics."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        data = get_history_summary(config.db_path, user_id=g.current_user["id"])
-    except (sqlite3.Error, OSError):
+        data = get_history_summary(config.db_target, user_id=g.current_user["id"])
+    except DatabaseErrors:
         return _error_response("Unable to read analysis history.", "DATABASE_ERROR", 500)
 
     return jsonify({"status": "ok", **data}), 200
@@ -331,8 +401,8 @@ def get_history_item(record_id: str):
     """Return a single analysis record by ID."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        item = get_analysis_by_id(config.db_path, record_id, user_id=g.current_user["id"])
-    except (sqlite3.Error, OSError):
+        item = get_analysis_by_id(config.db_target, record_id, user_id=g.current_user["id"])
+    except DatabaseErrors:
         return _error_response("Unable to read analysis record.", "DATABASE_ERROR", 500)
 
     if item is None:
@@ -347,8 +417,8 @@ def delete_history_item(record_id: str):
     """Delete a single analysis record by ID."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        deleted = delete_analysis_by_id(config.db_path, record_id, user_id=g.current_user["id"])
-    except (sqlite3.Error, OSError):
+        deleted = delete_analysis_by_id(config.db_target, record_id, user_id=g.current_user["id"])
+    except DatabaseErrors:
         return _error_response("Unable to delete analysis record.", "DATABASE_ERROR", 500)
 
     if not deleted:
@@ -363,8 +433,8 @@ def clear_history_endpoint():
     """Delete all analysis history records."""
     config = current_app.config["SCAMLENS_CONFIG"]
     try:
-        count = clear_all_history(config.db_path, user_id=g.current_user["id"])
-    except (sqlite3.Error, OSError):
+        count = clear_all_history(config.db_target, user_id=g.current_user["id"])
+    except DatabaseErrors:
         return _error_response("Unable to clear analysis history.", "DATABASE_ERROR", 500)
 
     return jsonify({"status": "ok", "deleted_count": count}), 200
